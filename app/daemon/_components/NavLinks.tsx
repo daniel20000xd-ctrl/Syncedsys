@@ -7,6 +7,7 @@ const LINKS = [
   ['/daemon', 'overview'],
   ['/daemon/prompts', 'prompts'],
   ['/daemon/models', 'models'],
+  ['/daemon/goals', 'goals'],
   ['/daemon/notes', 'notes'],
   ['/daemon/memory', 'memory'],
   ['/daemon/threads', 'threads'],

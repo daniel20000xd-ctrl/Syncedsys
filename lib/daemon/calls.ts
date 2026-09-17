@@ -23,6 +23,7 @@ import {
   recordRecall, searchMemory, searchMemoryMany, type SearchHit,
 } from './search'
 import { applyVerdict, supersedeStaleProposals, writeProposals } from './proposals'
+import { applyGoalCreate, applyGoalStatus } from './goals'
 import { computeMetrics } from './metrics'
 import { resolvePrompt } from './prompts'
 import { getModelFor } from './models'
@@ -204,6 +205,14 @@ export async function runInput(
           break
         case 'verdict':
           await applyVerdict(userId, action, messages)
+          break
+        // Both gated on the user having said so in `messages` — the same quote check
+        // as a verdict. The model has no other path to daemon_goals.
+        case 'goal_create':
+          await applyGoalCreate(userId, action, messages)
+          break
+        case 'goal_status':
+          await applyGoalStatus(userId, action, messages)
           break
         case 'search':
           // Mode B: resolved after the reply, delivered on the next call in this thread.

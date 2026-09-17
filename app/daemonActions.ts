@@ -4,10 +4,12 @@
 //
 // Deliberately NOT in app/actions.ts (the repo's usual home for server actions): the
 // daemon is an isolated subsystem, and this file is the only place prompts, the
-// self-description, model routing (daemon_model_config) and model prices
-// (daemon_model_prices) are written. Nothing in lib/daemon/ or app/api/daemon/ may
-// import this file — the daemon's runtime has no path to its own prompts, and no path
-// to picking its own model or setting its own prices.
+// self-description, model routing (daemon_model_config), model prices
+// (daemon_model_prices) and goals (daemon_goals) are written from a human session.
+// Nothing in lib/daemon/ or app/api/daemon/ may import this file — the daemon's runtime
+// has no path to its own prompts, and no path to picking its own model or setting its
+// own prices. The daemon's own narrow goal ops live in lib/daemon/goals.ts behind their
+// own gate and share no writer with the actions below.
 //
 // Every export is a public server action, so every export re-checks isAdminEmail
 // server-side. Memory surfaces are read-only here by design: the operator changes the
@@ -33,6 +35,7 @@ import { DEFAULT_MIN_SCORE, PREFETCH_MIN_SCORE, SEARCH_KINDS, searchMemoryMany, 
 import { vectorStatus } from '@/lib/daemon/embeddings'
 import { invalidateModelCache, peekModelFor, type ModelKind } from '@/lib/daemon/models'
 import type { ProposalRow } from '@/lib/daemon/proposals'
+import { listGoals, type GoalRow, type GoalStatus } from '@/lib/daemon/goals'
 
 const PROMPT_KINDS: PromptKind[] = ['system', 'input', 'heartbeat', 'reflection', 'meta']
 const CALL_TYPES: CallType[] = ['input', 'heartbeat', 'reflection', 'meta']
@@ -678,4 +681,59 @@ export async function getModelUsageSummary(days: number) {
     groups.set(key(r), g)
   }
   return [...groups.values()].sort((a, b) => b.cost_usd - a.cost_usd || a.model.localeCompare(b.model))
+}
+
+// ── goals ────────────────────────────────────────────────────────────────────────
+
+// The operator's write path to daemon_goals, gated on isAdminEmail. The daemon's own
+// path is lib/daemon/goals.ts (applyGoalCreate / applyGoalStatus), gated instead on the
+// user having said so verbatim in the message being answered. They are separate
+// functions on purpose: neither calls the other, so neither inherits the other's gate.
+const GOAL_STATUSES: GoalStatus[] = ['active', 'dormant', 'achieved', 'abandoned']
+
+export async function getGoals(): Promise<(GoalRow & { links: LinkStub[] })[]> {
+  await requireAdmin()
+  const userId = await getDaemonUserId()
+  const goals = await listGoals(userId)
+  const stubs = await loadLinkStubs(userId, goals.map(g => g.id))
+  return goals.map(g => ({ ...g, links: stubs.get(g.id) ?? [] }))
+}
+
+export async function createGoal(title: string, why: string): Promise<{ id: string }> {
+  const email = await requireAdmin()
+  const userId = await getDaemonUserId()
+  if (!title.trim()) throw new Error('title must not be empty')
+  const row = must(await createAdminClient().from('daemon_goals')
+    .insert({ user_id: userId, title: title.trim(), why: why.trim() })
+    .select('id').single(), 'create goal') as { id: string }
+  await logOperatorAction(userId, `goal created by ${email}: ${title.trim()}`)
+  revalidatePath('/daemon/goals')
+  return { id: row.id }
+}
+
+export async function updateGoal(id: string, title: string, why: string): Promise<void> {
+  const email = await requireAdmin()
+  const userId = await getDaemonUserId()
+  if (!UUID.test(id)) throw new Error('invalid goal id')
+  if (!title.trim()) throw new Error('title must not be empty')
+  const rows = must(await createAdminClient().from('daemon_goals')
+    .update({ title: title.trim(), why: why.trim(), updated_at: new Date().toISOString() })
+    .eq('user_id', userId).eq('id', id).select('id'), 'update goal') as { id: string }[]
+  if (!rows.length) throw new Error('unknown goal')
+  await logOperatorAction(userId, `goal edited by ${email}: ${title.trim()}`)
+  revalidatePath('/daemon/goals')
+}
+
+// Nothing is deleted; status transitions instead, and 'active' is reachable only here.
+export async function setGoalStatus(id: string, status: GoalStatus): Promise<void> {
+  const email = await requireAdmin()
+  const userId = await getDaemonUserId()
+  if (!UUID.test(id)) throw new Error('invalid goal id')
+  if (!GOAL_STATUSES.includes(status)) throw new Error('invalid status')
+  const rows = must(await createAdminClient().from('daemon_goals')
+    .update({ status, updated_at: new Date().toISOString() })
+    .eq('user_id', userId).eq('id', id).select('id, title'), 'goal status') as { id: string; title: string }[]
+  if (!rows.length) throw new Error('unknown goal')
+  await logOperatorAction(userId, `goal '${rows[0].title}' set to ${status} by ${email}`)
+  revalidatePath('/daemon/goals')
 }

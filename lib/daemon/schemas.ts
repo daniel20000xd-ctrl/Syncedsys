@@ -22,6 +22,10 @@ export type InputAction =
   | ({ op: 'link' } & LinkSpec)
   | { op: 'verdict'; proposal_id: string; verdict: 'accepted' | 'rejected' | 'implemented'; reason: string; user_quote: string }
   | { op: 'search'; query: string; why: string }
+  // Goals (daemon_v8.sql). Both carry a user_quote and are enforced in lib/daemon/goals.ts
+  // exactly like verdict: dropped and logged unless the user said so in this message.
+  | { op: 'goal_create'; title: string; why: string; user_quote: string }
+  | { op: 'goal_status'; goal_id: string; status: 'dormant' | 'achieved' | 'abandoned'; user_quote: string }
 
 // The thread scratchpad, same shape from input and heartbeat: what the daemon is working
 // out on this thread, what it still doesn't know, and why it said what it said.
@@ -33,7 +37,8 @@ export type ThreadState = {
   referenced_archive_ids: string[]
 }
 
-export type LinkSpec = { from_kind: 'active' | 'archive'; from_id: string; to_kind: 'active' | 'archive'; to_id: string; why: string }
+export type LinkKindSpec = 'active' | 'archive' | 'goal'
+export type LinkSpec = { from_kind: LinkKindSpec; from_id: string; to_kind: LinkKindSpec; to_id: string; why: string }
 
 export type InputResponse = {
   reply: string
@@ -60,7 +65,7 @@ export type HeartbeatResponse = {
 }
 
 export type MetaProposal = {
-  category: 'prompt' | 'code' | 'scope' | 'schedule' | 'memory' | 'stop'
+  category: 'prompt' | 'code' | 'scope' | 'schedule' | 'memory' | 'goal' | 'stop'
   direction: 'expand' | 'narrow' | 'neutral'
   title: string
   body: string
@@ -97,10 +102,14 @@ const nullableStr = (description?: string) => ({ type: ['string', 'null'], ...(d
 const obj = (properties: Record<string, unknown>, required = Object.keys(properties)) =>
   ({ type: 'object', properties, required, additionalProperties: false })
 
-const KINDS = ['active', 'archive']
-const CATEGORIES = ['prompt', 'code', 'scope', 'schedule', 'memory', 'stop']
+// 'goal' is link-only — a goal can be pointed at, never created or edited through a link.
+const KINDS = ['active', 'archive', 'goal']
+// 'goal' (daemon_v8.sql): proposing a new goal is an ordinary inert proposal, since the
+// model may not create one itself.
+const CATEGORIES = ['prompt', 'code', 'scope', 'schedule', 'memory', 'goal', 'stop']
 const DIRECTIONS = ['expand', 'narrow', 'neutral']
 const VERDICTS = ['accepted', 'rejected', 'implemented']
+const GOAL_STATUSES = ['dormant', 'achieved', 'abandoned']
 
 const linkSchema = obj({
   from_kind: { type: 'string', enum: KINDS },
@@ -139,7 +148,7 @@ export const INPUT_SCHEMA = obj({
   actions: {
     type: 'array',
     items: obj({
-      op: { type: 'string', enum: ['create', 'update', 'archive', 'calendar_write', 'link', 'verdict', 'search'] },
+      op: { type: 'string', enum: ['create', 'update', 'archive', 'calendar_write', 'link', 'verdict', 'search', 'goal_create', 'goal_status'] },
       id: nullableStr('update/archive: daemon_active id'),
       type: nullableStr('create: task | problem | note'),
       title: nullableStr(),
@@ -148,18 +157,20 @@ export const INPUT_SCHEMA = obj({
       deadline: nullableStr('create: ISO-8601 or null'),
       fields: { ...fieldsSchema, type: ['object', 'null'] },
       outcome: nullableStr('archive'),
-      why: nullableStr('archive / search: why'),
+      why: nullableStr('archive / search / goal_create: why'),
       query: nullableStr('search: what to look for in older memory; results arrive on the next call in this thread'),
       date: nullableStr('calendar_write: YYYY-MM-DD'),
       block: nullableStr('calendar_write: markdown for that day'),
-      from_kind: nullableStr('link: active | archive'),
+      from_kind: nullableStr('link: active | archive | goal'),
       from_id: nullableStr('link'),
-      to_kind: nullableStr('link: active | archive'),
+      to_kind: nullableStr('link: active | archive | goal — link a task to the goal it serves; never duplicate the goal'),
       to_id: nullableStr('link'),
       proposal_id: nullableStr('verdict'),
       verdict: nullableStr('verdict: accepted | rejected | implemented — only when the user states it in this message'),
       reason: nullableStr('verdict'),
-      user_quote: nullableStr("verdict: the user's words giving the verdict, copied exactly from their message"),
+      user_quote: nullableStr("verdict / goal_create / goal_status: the user's words, copied exactly from their message in this call"),
+      goal_id: nullableStr('goal_status: daemon_goals id'),
+      status: nullableStr('goal_status: dormant | achieved | abandoned — only when the user says so in this message'),
     }, ['op']),
   },
   day_entry: str("One or two lines for today's day log."),
@@ -324,6 +335,22 @@ export function validateInput(v: unknown): InputResponse {
           op: 'search',
           query: need(typeof x.query === 'string' && x.query.trim() !== '', `${what}.query required`, x.query as string),
           why: sOrNull(x.why, `${what}.why`) ?? '',
+        }
+      // Shape-checked here only; whether the user actually asked for it is decided in
+      // lib/daemon/goals.ts, against the messages this call is answering.
+      case 'goal_create':
+        return {
+          op: 'goal_create',
+          title: need(typeof x.title === 'string' && x.title.trim() !== '', `${what}.title required`, x.title as string),
+          why: sOrNull(x.why, `${what}.why`) ?? '',
+          user_quote: sOrNull(x.user_quote, `${what}.user_quote`) ?? '',
+        }
+      case 'goal_status':
+        return {
+          op: 'goal_status',
+          goal_id: s(x.goal_id, `${what}.goal_id`),
+          status: need(GOAL_STATUSES.includes(x.status as string), `${what}.status invalid`, x.status as 'dormant' | 'achieved' | 'abandoned'),
+          user_quote: sOrNull(x.user_quote, `${what}.user_quote`) ?? '',
         }
       default:
         throw new Invalid(`${what}.op invalid`)

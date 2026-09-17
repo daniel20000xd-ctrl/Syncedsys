@@ -8,6 +8,7 @@ import { recordRecall, REFLECTION_ARCHIVE_LIMIT, renderHits, searchMemoryMany, t
 import { assembleDayLog, ensureDaylogMigrated, loadDayEntries } from './daylog'
 import { buildThreadContext, renderThreadSummaries } from './threads'
 import { loadLinkStubs } from './links'
+import { getActiveGoals, renderGoals } from './goals'
 import type { Turn } from './gemini'
 
 export type ActiveItem = {
@@ -75,16 +76,21 @@ function header(callType: string): string {
   return `${describeNow()}\nCall type: ${callType}. Respond only with JSON matching the response schema.`
 }
 
-// Constant head of every call, in load order: operating notes → the day's log →
-// thread context (if any). Kept small; it's paid for on every call.
+// Constant head of the input, heartbeat and reflection calls, in load order: goals →
+// operating notes → the day's log → thread context (if any). Kept small; it's paid for
+// on every one of those calls. Meta builds its own head (no day log, no goals).
 async function head(userId: string, day: string, thread?: { id: string; excludeInbound: string[] }): Promise<string[]> {
   const today = localDate()
-  const [notes, dayLog, threadCtx] = await Promise.all([
+  const [goals, notes, dayLog, threadCtx] = await Promise.all([
+    getActiveGoals(userId),
     getLatestNotes(userId),
     assembleDayLog(userId, day),
     thread ? buildThreadContext(userId, thread.id, today, thread.excludeInbound) : Promise.resolve(null),
   ])
   return [
+    // Identity-level, so it sits above the operating notes. Meta does not use head()
+    // and deliberately does not load goals — see buildMetaTurns.
+    section('GOALS (the why behind the work; set by the user only — link items to these, never restate or duplicate them)', renderGoals(goals)),
     section('OPERATING NOTES', notes ? `(v${notes.version})\n${notes.content}` : '(none yet)'),
     section(`DAY LOG (${day}, so far)`, dayLog || '(no entries yet)'),
     ...(threadCtx !== null ? [section('THREAD', threadCtx)] : []),

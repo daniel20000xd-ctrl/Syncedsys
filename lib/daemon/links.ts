@@ -2,11 +2,14 @@ import { createAdminClient } from '@/lib/supabase/admin'
 
 // Links associate two items; they never merge them. Read bidirectionally, one hop only.
 
-export type LinkKind = 'active' | 'archive'
+// 'goal' (daemon_v8.sql) is link-only: a task points at the why behind it, one hop,
+// same table and same rule as a link to an old memory.
+export type LinkKind = 'active' | 'archive' | 'goal'
 export type LinkStub = { kind: LinkKind; id: string; title: string; why: string }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const table = (kind: LinkKind) => (kind === 'active' ? 'daemon_active' : 'daemon_archive')
+const TABLES: Record<LinkKind, string> = { active: 'daemon_active', archive: 'daemon_archive', goal: 'daemon_goals' }
+const table = (kind: LinkKind) => TABLES[kind]
 
 async function exists(userId: string, kind: LinkKind, id: string): Promise<boolean> {
   const { data } = await createAdminClient().from(table(kind)).select('id').eq('user_id', userId).eq('id', id).maybeSingle()
@@ -17,7 +20,7 @@ export async function createLink(
   userId: string,
   link: { from_kind: string; from_id: string; to_kind: string; to_id: string; why: string },
 ): Promise<boolean> {
-  const kinds = ['active', 'archive']
+  const kinds = Object.keys(TABLES)
   if (!kinds.includes(link.from_kind) || !kinds.includes(link.to_kind)) return false
   if (!UUID.test(link.from_id) || !UUID.test(link.to_id) || link.from_id === link.to_id) return false
   const fromKind = link.from_kind as LinkKind
@@ -66,7 +69,7 @@ export async function loadLinkStubs(userId: string, ids: string[]): Promise<Map<
   }
 
   const titles = new Map<string, string>()
-  for (const kind of ['active', 'archive'] as const) {
+  for (const kind of Object.keys(TABLES) as LinkKind[]) {
     const idsOfKind = [...new Set(other.filter(o => o.kind === kind).map(o => o.id))]
     if (!idsOfKind.length) continue
     const { data } = await admin.from(table(kind)).select('id, title').in('id', idsOfKind)
