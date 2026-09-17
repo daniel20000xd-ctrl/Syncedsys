@@ -73,6 +73,9 @@ export type UsageRow = {
   systemPromptVersion?: number | null
   callPromptVersion?: number | null
   dryRun?: boolean
+  // 'scheduled' | 'manual' — see supabase/daemon_v7.sql. Only meta calls ever set this;
+  // everything else defaults to 'scheduled' (harmless, unused for non-meta rows).
+  trigger?: 'scheduled' | 'manual'
 }
 
 export async function recordUsage(row: UsageRow): Promise<string | null> {
@@ -97,6 +100,7 @@ export async function recordUsage(row: UsageRow): Promise<string | null> {
       system_prompt_version: row.systemPromptVersion ?? null,
       call_prompt_version: row.callPromptVersion ?? null,
       dry_run: row.dryRun ?? false,
+      trigger: row.trigger ?? 'scheduled',
     })
     .select('id')
     .single()

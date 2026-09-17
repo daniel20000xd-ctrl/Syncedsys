@@ -141,11 +141,55 @@ export async function metaJob({ force = false } = {}): Promise<JobResult> {
     if (!lock) return { status: 409, body: { error: 'locked', retry: true } }
     let body: Record<string, unknown>
     try {
-      body = await runMeta(userId)
+      body = await runMeta(userId, { trigger: 'scheduled' })
     } finally {
       await releaseLock(lock)
     }
     // Outside the lock: embedding the night's new rows shouldn't hold up anything else.
+    return ok({ ran: 'meta', ...body, embedded: await embedPending(100) })
+  } catch (e) {
+    return failed('meta', e)
+  }
+}
+
+// On-demand meta review, triggered by the admin from the console (or directly via
+// POST /api/daemon/meta/manual) — not the dev-only debug trigger. Same lock, budget and
+// proposal-writing path as the scheduled run; the one extra rule is a minimum gap since
+// the last meta run of EITHER trigger, so a re-run soon after doesn't just reason over
+// nearly the same week of data. `force` skips only that gap check — nothing else.
+export async function metaManualJob({ force = false } = {}): Promise<JobResult> {
+  try {
+    const state = await getState()
+    if (!state.enabled) return ok({ skipped: 'disabled' })
+
+    if (!force && state.last_meta_at) {
+      const minGapMs = daemonEnv.metaMinGapHours() * 3_600_000
+      const gapMs = Date.now() - Date.parse(state.last_meta_at)
+      if (gapMs < minGapMs) {
+        return {
+          status: 409,
+          body: {
+            error: 'meta ran too recently',
+            last_run_at: state.last_meta_at,
+            retry_after: new Date(Date.parse(state.last_meta_at) + minGapMs).toISOString(),
+            min_gap_hours: daemonEnv.metaMinGapHours(),
+          },
+        }
+      }
+    }
+
+    const stop = await budgetStop()
+    if (stop) return stop
+
+    const userId = await getDaemonUserId()
+    const lock = await acquireLockWithRetry('meta', 20_000)
+    if (!lock) return { status: 409, body: { error: 'locked', retry: true } }
+    let body: Record<string, unknown>
+    try {
+      body = await runMeta(userId, { trigger: 'manual' })
+    } finally {
+      await releaseLock(lock)
+    }
     return ok({ ran: 'meta', ...body, embedded: await embedPending(100) })
   } catch (e) {
     return failed('meta', e)

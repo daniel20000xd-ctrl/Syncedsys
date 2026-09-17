@@ -9,6 +9,7 @@ import { UUID } from './threads'
 export type ProposalRow = {
   id: string
   cycle_at: string
+  trigger: 'scheduled' | 'manual'
   category: string
   direction: string
   title: string
@@ -62,15 +63,18 @@ export function resolveEvidence(metrics: unknown, paths: string[]): Record<strin
   return evidence
 }
 
+// Returns the full inserted rows (not just ids) so a caller — the manual-trigger route
+// in particular — can render them inline immediately, without a second round trip.
 export async function writeProposals(
-  userId: string, cycleAt: string, proposals: NewProposal[], metrics: unknown,
-): Promise<string[]> {
+  userId: string, cycleAt: string, proposals: NewProposal[], metrics: unknown, trigger: 'scheduled' | 'manual' = 'scheduled',
+): Promise<ProposalRow[]> {
   if (!proposals.length) return []
   const admin = createAdminClient()
   const known = new Set((await listProposals(userId)).map(p => p.id))
   const rows = proposals.map(p => ({
     user_id: userId,
     cycle_at: cycleAt,
+    trigger,
     category: p.category,
     direction: p.direction,
     title: p.title,
@@ -78,14 +82,14 @@ export async function writeProposals(
     evidence: resolveEvidence(metrics, p.evidence_paths),
     supersedes: p.supersedes && UUID.test(p.supersedes) && known.has(p.supersedes) ? p.supersedes : null,
   }))
-  const { data, error } = await admin.from('daemon_proposals').insert(rows).select('id')
+  const { data, error } = await admin.from('daemon_proposals').insert(rows).select('*')
   if (error) throw new Error(`proposals write failed: ${error.message}`)
 
   const max = daemonEnv.maxProposalsPerCycle()
   if (proposals.length > max) {
     await recordWarning(userId, 'meta', `meta cycle ${cycleAt} produced ${proposals.length} proposals (cap ${max}); all stored`)
   }
-  return (data ?? []).map(r => r.id as string)
+  return (data ?? []) as ProposalRow[]
 }
 
 // Code-side sweep, run by the meta job: open proposals with no verdict for too long.

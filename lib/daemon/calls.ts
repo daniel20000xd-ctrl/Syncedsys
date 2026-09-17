@@ -28,9 +28,12 @@ import { resolvePrompt } from './prompts'
 import { getModelFor } from './models'
 
 // Mirror of an R2 reflections append, so reflections are searchable. R2 stays the archive.
-async function recordReflectionEntry(userId: string, date: string, source: 'reflection' | 'meta', content: string): Promise<void> {
+// trigger only ever varies for source='meta' — nightly reflection has no manual concept.
+async function recordReflectionEntry(
+  userId: string, date: string, source: 'reflection' | 'meta', content: string, trigger: 'scheduled' | 'manual' = 'scheduled',
+): Promise<void> {
   const { error } = await createAdminClient().from('daemon_reflection_entries')
-    .insert({ user_id: userId, entry_date: date, source, content })
+    .insert({ user_id: userId, entry_date: date, source, content, trigger })
   if (error) console.error('[daemon] reflection entry insert failed:', error.message)
 }
 
@@ -433,11 +436,16 @@ export async function runReflection(userId: string): Promise<Record<string, unkn
 
 // ── meta ───────────────────────────────────────────────────────────────────────
 
-// Weekly. Caller must hold the lock. Output is stored as inert data only: proposals,
-// a reflection entry, and one message (held until waking hours). Nothing in the
-// response is applied to prompts, env, bounds, state flags, the self-description or
-// verdicts.
-export async function runMeta(userId: string): Promise<Record<string, unknown>> {
+// Weekly, or on-demand from the console (trigger). Caller must hold the lock. Output is
+// stored as inert data only: proposals, a reflection entry, and one message. Nothing in
+// the response is applied to prompts, env, bounds, state flags, the self-description or
+// verdicts — identical proposal-writing path regardless of trigger.
+//
+// A scheduled run defers its push past quiet hours (04:00 is quiet hours); an on-demand
+// run was pressed by hand in a browser, so it pushes immediately like any other call —
+// still subject to shadow mode, same as every other call type.
+export async function runMeta(userId: string, opts: { trigger?: 'scheduled' | 'manual' } = {}): Promise<Record<string, unknown>> {
+  const trigger = opts.trigger ?? 'scheduled'
   const cycleAt = new Date().toISOString()
   const superseded = await supersedeStaleProposals(userId)
   const metrics = await computeMetrics(userId, 7)
@@ -446,22 +454,31 @@ export async function runMeta(userId: string): Promise<Record<string, unknown>> 
   const [prompt, modelCfg] = await Promise.all([resolvePrompt('meta'), getModelFor('meta', userId)])
   const { data, usageId } = await generate({
     callType: 'meta', userId, prompt, turns, model: modelCfg.model, maxOutputTokens: modelCfg.maxOutputTokens,
-    schema: META_SCHEMA, validate: validateMeta,
+    schema: META_SCHEMA, validate: validateMeta, trigger,
   })
 
-  const proposalIds = await writeProposals(userId, cycleAt, data.proposals, metrics)
-  const weekly = `### Weekly review\n\n${data.assessment.trim()}\n\n${data.reflection_entry.trim()}`
+  const newProposals = await writeProposals(userId, cycleAt, data.proposals, metrics, trigger)
+  const heading = trigger === 'manual' ? '### On-demand review' : '### Weekly review'
+  const weekly = `${heading}\n\n${data.assessment.trim()}\n\n${data.reflection_entry.trim()}`
   await appendDayBlock(userId, 'reflections', localDate(), weekly)
-  await recordReflectionEntry(userId, localDate(), 'meta', weekly)
-  await annotateUsage(usageId, `proposals: ${proposalIds.length}; directions: ${data.proposals.map(p => p.direction).join(',') || 'none'}`)
+  await recordReflectionEntry(userId, localDate(), 'meta', weekly, trigger)
+  await annotateUsage(usageId, `trigger: ${trigger}; proposals: ${newProposals.length}; directions: ${data.proposals.map(p => p.direction).join(',') || 'none'}`)
 
-  const thread = await createThread(userId, { openedBy: 'ai', topic: 'weekly review', expectsReply: true, logDates: [localDate()] })
-  const { deferred } = await notify(userId, data.message, 'meta', { threadId: thread.id, deferOutsideWakingHours: true })
+  const thread = await createThread(userId, {
+    openedBy: 'ai', topic: trigger === 'manual' ? 'on-demand review' : 'weekly review', expectsReply: true, logDates: [localDate()],
+  })
+  const { deferred } = await notify(userId, data.message, 'meta', {
+    threadId: thread.id, ...(trigger === 'scheduled' ? { deferOutsideWakingHours: true } : {}),
+  })
 
   await updateState({ last_meta_at: new Date().toISOString() })
   return {
     cycle_at: cycleAt,
-    proposals: proposalIds.length,
+    trigger,
+    assessment: data.assessment,
+    message: data.message,
+    new_proposals: newProposals,
+    proposals: newProposals.length,
     directions: data.proposals.map(p => p.direction),
     stale_superseded: superseded,
     thread_id: thread.id,

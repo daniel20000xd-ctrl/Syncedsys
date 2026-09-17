@@ -13,6 +13,9 @@ export const daemonEnv = {
   notesMaxChars: () => int('DAEMON_NOTES_MAX_CHARS', 6000),
   proposalStaleDays: () => int('DAEMON_PROPOSAL_STALE_DAYS', 21),
   maxProposalsPerCycle: () => int('DAEMON_MAX_PROPOSALS_PER_CYCLE', 5),
+  // Minimum gap between meta runs of any trigger before an on-demand run is allowed
+  // without force:true — re-running sooner means reasoning over nearly the same week.
+  metaMinGapHours: () => int('DAEMON_META_MIN_GAP_HOURS', 24),
   model: () => process.env.DAEMON_GEMINI_MODEL?.trim() || '',
   // Unset or unparseable → null; usage.ts treats that as over budget (fail closed).
   dailyCostCapUsd: (): number | null => {

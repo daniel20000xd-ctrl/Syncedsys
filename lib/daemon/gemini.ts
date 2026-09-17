@@ -25,6 +25,9 @@ type GenerateArgs<T> = {
   turns: Turn[]
   // Dry runs are billed and capped like any call, but never alert.
   dryRun?: boolean
+  // 'scheduled' | 'manual' — only meaningful for callType 'meta'; other call types omit
+  // it and the ledger row defaults to 'scheduled'. See lib/daemon/jobs.ts.
+  trigger?: 'scheduled' | 'manual'
   schema: object
   validate: (v: unknown) => T
 }
@@ -50,6 +53,7 @@ export async function generate<T>(args: GenerateArgs<T>): Promise<{ data: T; usa
   const ledger = {
     userId: args.userId, callType: args.callType, model,
     systemPromptVersion: args.prompt.systemVersion, callPromptVersion: args.prompt.callVersion, dryRun: args.dryRun,
+    trigger: args.trigger,
   }
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {

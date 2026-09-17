@@ -231,16 +231,37 @@ export async function loadSelfDescription(userId: string): Promise<{ version: nu
 
 const lastBlocks = <T>(xs: T[], n: number) => xs.slice(Math.max(0, xs.length - n))
 
+// The most recent on-demand (manual, console-button) review, regardless of whether
+// *this* run is scheduled or manual — so a scheduled Sunday run can see "you already
+// told the user this on Thursday" instead of blindly re-deriving the same point. See
+// daemon_v7.sql (lib/daemon/jobs.ts's metaManualJob is the only writer of trigger='manual').
+async function latestManualReview(userId: string): Promise<{ created_at: string; content: string } | null> {
+  const { data, error } = await createAdminClient()
+    .from('daemon_reflection_entries')
+    .select('created_at, content')
+    .eq('user_id', userId).eq('source', 'meta').eq('trigger', 'manual')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (error) {
+    // daemon_v7.sql not applied yet — degrade to "none", same as a genuinely empty history.
+    if (/does not exist|could not find|PGRST20[245]/i.test(`${error.code} ${error.message}`)) return null
+    throw new Error(`manual review read failed: ${error.message}`)
+  }
+  return data
+}
+
 export async function buildMetaTurns(userId: string, metrics: Metrics): Promise<Turn[]> {
   const today = localDate()
   await ensureDaylogMigrated(userId)
-  const [selfDescription, notes, proposals, reflections, daylogs, active] = await Promise.all([
+  const [selfDescription, notes, proposals, reflections, daylogs, active, manualReview] = await Promise.all([
     loadSelfDescription(userId),
     getRecentNotes(userId, 4),
     listProposals(userId),
     readRange(userId, 'reflections', addDays(today, -60), today, today),
     readRange(userId, 'daylog', addDays(today, -30), today, today),
     loadActive(userId),
+    latestManualReview(userId),
   ])
 
   const context = [
@@ -250,12 +271,16 @@ export async function buildMetaTurns(userId: string, metrics: Metrics): Promise<
       : '(none yet)'),
     header('meta'),
     section(`METRICS (last ${metrics.window_days} days vs the ${metrics.window_days} before)`, JSON.stringify(metrics, null, 2)),
-    section('ALL PROPOSALS (oldest first, with verdicts)', proposals.length
+    section('ALL PROPOSALS (oldest first, with verdicts; trigger notes whether that cycle was the weekly schedule or an on-demand run)', proposals.length
       ? JSON.stringify(proposals.map(p => ({
-        id: p.id, created_at: p.created_at, category: p.category, direction: p.direction, title: p.title, body: p.body,
+        id: p.id, created_at: p.created_at, trigger: p.trigger, category: p.category, direction: p.direction, title: p.title, body: p.body,
         evidence: p.evidence, supersedes: p.supersedes, verdict: p.verdict, verdict_reason: p.verdict_reason, verdict_at: p.verdict_at,
       })), null, 2)
       : '(none yet)'),
+    section(
+      'MOST RECENT ON-DEMAND REVIEW (the user pressed "run now" outside the weekly schedule — do not just repeat this verbatim; only revisit it if something has changed since)',
+      manualReview ? `${manualReview.created_at}\n\n${manualReview.content}` : '(none — every past run has been on the weekly schedule)',
+    ),
     section('REFLECTION ENTRIES (last 7)', renderForContext(lastBlocks(reflections, 7))),
     section('DAY LOGS (last 7 closed days)', renderForContext(lastBlocks(daylogs, 7))),
     section('ACTIVE ITEMS (titles and status only)', active.length

@@ -25,13 +25,14 @@ import { loadLinkStubs, type LinkStub } from '@/lib/daemon/links'
 import { computeMetrics } from '@/lib/daemon/metrics'
 import { listFamilyFiles, readMonth, type Family } from '@/lib/daemon/files'
 import { invalidatePriceCache, todaysSpendUsd } from '@/lib/daemon/usage'
-import { metaJob, reflectionJob, schedulerTick } from '@/lib/daemon/jobs'
+import { metaJob, metaManualJob, reflectionJob, schedulerTick } from '@/lib/daemon/jobs'
 import { debugAllowed, dryRun } from '@/lib/daemon/dryrun'
 import type { PromptKind } from '@/lib/daemon/prompts'
 import type { CallType } from '@/lib/daemon/gemini'
 import { DEFAULT_MIN_SCORE, PREFETCH_MIN_SCORE, SEARCH_KINDS, searchMemoryMany, type SearchKind } from '@/lib/daemon/search'
 import { vectorStatus } from '@/lib/daemon/embeddings'
 import { invalidateModelCache, peekModelFor, type ModelKind } from '@/lib/daemon/models'
+import type { ProposalRow } from '@/lib/daemon/proposals'
 
 const PROMPT_KINDS: PromptKind[] = ['system', 'input', 'heartbeat', 'reflection', 'meta']
 const CALL_TYPES: CallType[] = ['input', 'heartbeat', 'reflection', 'meta']
@@ -158,16 +159,12 @@ export async function forceReleaseLock(): Promise<{ released: boolean; reason?: 
 
 // ── proposals ────────────────────────────────────────────────────────────────────
 
-export async function getProposals() {
+export async function getProposals(): Promise<ProposalRow[]> {
   await requireAdmin()
   const userId = await getDaemonUserId()
   const rows = must(await createAdminClient().from('daemon_proposals').select('*')
     .eq('user_id', userId).order('created_at', { ascending: false }), 'proposals')
-  return rows as {
-    id: string; cycle_at: string; category: string; direction: string; title: string; body: string
-    evidence: Record<string, unknown>; verdict: string; verdict_reason: string | null; verdict_at: string | null
-    supersedes: string | null; created_at: string
-  }[]
+  return rows as ProposalRow[]
 }
 
 // Writes only verdict, verdict_reason and verdict_at — the same columns as the message path.
@@ -184,6 +181,30 @@ export async function recordVerdict(proposalId: string, verdict: 'accepted' | 'r
   await logOperatorAction(userId, `verdict ${verdict} on proposal "${res[0].title}" by ${email}: ${reason.trim()}`)
   revalidatePath('/daemon/proposals')
   revalidatePath('/daemon')
+}
+
+export async function getMetaStatus(): Promise<{ lastMetaAt: string | null; minGapHours: number }> {
+  await requireAdmin()
+  const state = await getState()
+  return { lastMetaAt: state.last_meta_at, minGapHours: daemonEnv.metaMinGapHours() }
+}
+
+// On-demand ("run meta now") console trigger. Distinct from triggerCall('meta') above,
+// which is the dev-only debug path (gated on DAEMON_DEBUG_ENABLED, meant for testing):
+// this one is production-safe and always available to an authenticated admin. Same
+// isAdminEmail gate as everything else in this file; metaManualJob() carries its own
+// minimum-gap, lock and budget rules — see lib/daemon/jobs.ts.
+export async function triggerMetaManual(force: boolean): Promise<{ status: number; body: Record<string, unknown> }> {
+  const email = await requireAdmin()
+  const userId = await getDaemonUserId()
+  const shadow = (await getState()).shadow_mode
+  await logOperatorAction(userId, `on-demand meta review triggered by ${email}${force ? ' (forced past the minimum gap)' : ''} (shadow mode ${shadow ? 'on' : 'off'})`)
+  const result = await metaManualJob({ force })
+  const proposalCount = typeof result.body.proposals === 'number' ? result.body.proposals : null
+  await logOperatorAction(userId, `on-demand meta review finished: HTTP ${result.status}${proposalCount !== null ? ` — ${proposalCount} new proposal(s)` : ''}`)
+  revalidatePath('/daemon/proposals')
+  revalidatePath('/daemon')
+  return result
 }
 
 // ── prompts & self-description ───────────────────────────────────────────────────

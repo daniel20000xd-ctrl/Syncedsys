@@ -1,7 +1,8 @@
 import Link from 'next/link'
-import { getProposals } from '@/app/daemonActions'
-import { VerdictForm } from '../_components/VerdictForm'
-import { Badge, directionTone, Empty, ErrorPanel, fmtTime, Json, Md, PageTitle, Panel, verdictTone } from '../_components/ui'
+import { getMetaStatus, getProposals } from '@/app/daemonActions'
+import { ProposalCard } from '../_components/ProposalCard'
+import { RunMetaNow } from '../_components/RunMetaNow'
+import { Empty, ErrorPanel, fmtTime, PageTitle, Panel } from '../_components/ui'
 
 const DIRECTIONS = ['expand', 'narrow', 'neutral'] as const
 const VERDICTS = ['open', 'accepted', 'implemented', 'rejected', 'superseded'] as const
@@ -20,8 +21,9 @@ function DirectionBar({ counts }: { counts: Record<string, number> }) {
 export default async function ProposalsPage({ searchParams }: { searchParams: Promise<{ verdict?: string; direction?: string }> }) {
   const { verdict, direction } = await searchParams
   let all: Awaited<ReturnType<typeof getProposals>>
+  let metaStatus: Awaited<ReturnType<typeof getMetaStatus>>
   try {
-    all = await getProposals()
+    ;[all, metaStatus] = await Promise.all([getProposals(), getMetaStatus()])
   } catch (e) {
     return <ErrorPanel error={e} />
   }
@@ -42,6 +44,8 @@ export default async function ProposalsPage({ searchParams }: { searchParams: Pr
   return (
     <div>
       <PageTitle sub="Inert: nothing here applies itself. You implement accepted proposals by hand, or not at all.">Proposals</PageTitle>
+
+      <RunMetaNow status={metaStatus} />
 
       <Panel title="Direction tally — expand vs narrow vs neutral" className="mb-4">
         <div className="grid gap-4 md:grid-cols-[260px_1fr]">
@@ -102,30 +106,7 @@ export default async function ProposalsPage({ searchParams }: { searchParams: Pr
             <section key={d}>
               <h2 className="text-[11px] uppercase tracking-wider text-zinc-400 mb-2">{d} · {group.length}</h2>
               <div className="space-y-3">
-                {group.map(p => (
-                  <Panel
-                    key={p.id}
-                    title={<span className="flex flex-wrap items-center gap-1.5 normal-case tracking-normal"><Badge tone={directionTone(p.direction)}>{p.direction}</Badge><Badge>{p.category}</Badge><Badge tone={verdictTone(p.verdict)}>{p.verdict}</Badge><span className="text-zinc-100 text-[13px]">{p.title}</span></span>}
-                    right={fmtTime(p.created_at)}
-                  >
-                    <div className="grid gap-3 lg:grid-cols-[1fr_340px]">
-                      <div className="min-w-0">
-                        <Md>{p.body}</Md>
-                        {p.supersedes && <p className="text-[11px] text-zinc-500 mt-1">supersedes <span className="font-mono">{p.supersedes}</span></p>}
-                        {p.verdict !== 'open' && (
-                          <p className="text-[12px] text-zinc-400 mt-2 border-t border-zinc-800 pt-2">
-                            <Badge tone={verdictTone(p.verdict)}>{p.verdict}</Badge> {fmtTime(p.verdict_at)} — {p.verdict_reason ?? '(no reason)'}
-                          </p>
-                        )}
-                        {p.verdict !== 'superseded' && <VerdictForm proposalId={p.id} current={p.verdict} />}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-[10px] uppercase tracking-wider text-zinc-500 mb-1">evidence (copied from metrics by code)</div>
-                        <Json value={p.evidence} />
-                      </div>
-                    </div>
-                  </Panel>
-                ))}
+                {group.map(p => <ProposalCard key={p.id} proposal={p} />)}
               </div>
             </section>
           )
