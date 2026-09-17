@@ -31,6 +31,12 @@ jobs:
           BASE_URL: ${{ secrets.DAEMON_BASE_URL }}
           JOB: ${{ github.event_name == 'workflow_dispatch' && inputs.job || (github.event.schedule == '*/5 * * * *' && 'scheduler' || (startsWith(github.event.schedule, '0 ') && 'meta' || 'reflection')) }}
         run: |
+          # curl drops the Authorization header across a redirect to a different host,
+          # so the apex -> www 308 would silently turn every call into a 401. Normalize
+          # the base URL instead of trusting -L with credentials.
+          BASE_URL="${BASE_URL%/}"
+          BASE_URL="${BASE_URL/#https:\/\/syncedsys.com/https://www.syncedsys.com}"
+          echo "calling $BASE_URL/api/daemon/$JOB"
           attempts=1
           [ "$JOB" != "scheduler" ] && attempts=6
           for i in $(seq 1 "$attempts"); do
