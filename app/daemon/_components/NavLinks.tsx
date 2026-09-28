@@ -16,6 +16,7 @@ const LINKS = [
   ['/daemon/metrics', 'metrics'],
   ['/daemon/usage', 'usage'],
   ['/daemon/graph', 'graph'],
+  ['/daemon/export', 'export'],
 ] as const
 
 export function NavLinks() {
