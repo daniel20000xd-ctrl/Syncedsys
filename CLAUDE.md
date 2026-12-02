@@ -24,6 +24,13 @@ auto-deploys to Vercel).
 > `localStorage` (`components/LogoutButton.tsx` is the only other new file, calls
 > `supabase.auth.signOut()` directly). Do not "fix" it onto Supabase without being asked; that was
 > an explicit requirement, not an oversight.
+>
+> **2026-12-02 — the to-do page was replaced by an Eisenhower note matrix.** The admin view of
+> `app/page.tsx` renders `components/NoteMatrix.tsx`: four free-text notes in a 2x2 square
+> (urgent/not urgent by important/not important). `components/TodoLists.tsx` is deleted. Still
+> `localStorage` only (`syncedsys-admin-notes`), same rule as above; until the first edit, items
+> from the old `syncedsys-admin-todos` key are shown in the top-left note.
+>
 > `HANDOFF.md` was already stale before this and remains so — ignore it.
 
 ## Stack & conventions

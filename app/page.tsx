@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { isAdminEmail } from '@/lib/admin'
 import LogoutButton from '@/components/LogoutButton'
-import TodoLists from '@/components/TodoLists'
+import NoteMatrix from '@/components/NoteMatrix'
 
 export default async function Home() {
   const supabase = await createClient()
@@ -22,16 +22,18 @@ export default async function Home() {
   }
 
   return (
-    <main className="min-h-screen bg-gray-50 px-4 py-10 sm:px-8">
-      <div className="max-w-4xl mx-auto">
-        <div className="flex items-center justify-between mb-6">
-          <h1 className="text-xl font-semibold text-gray-800">To-do</h1>
+    <main className="flex min-h-dvh flex-col items-center bg-gray-50 px-3 py-4 sm:px-8">
+      <div className="flex w-full max-w-[max(32rem,calc(100dvh-6rem))] flex-col">
+        <div className="flex items-center justify-between mb-4">
+          <h1 className="text-xl font-semibold text-gray-800">Notes</h1>
           <div className="flex items-center gap-4">
             <Link href="/daemon" className="text-sm text-gray-600 hover:text-gray-900 underline underline-offset-4">Daemon console</Link>
             <LogoutButton />
           </div>
         </div>
-        <TodoLists />
+        <div className="h-[calc(100dvh-6rem)] min-h-96 sm:h-auto sm:aspect-square">
+          <NoteMatrix />
+        </div>
       </div>
     </main>
   )
