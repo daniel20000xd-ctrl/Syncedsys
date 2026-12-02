@@ -6,10 +6,10 @@ const STORAGE_KEY = 'syncedsys-admin-notes'
 const OLD_TODOS_KEY = 'syncedsys-admin-todos'
 
 const QUADRANTS = [
-  { title: 'Do first', label: 'Urgent and important', tone: 'bg-red-50 border-red-200' },
-  { title: 'Schedule', label: 'Important, not urgent', tone: 'bg-blue-50 border-blue-200' },
-  { title: 'Delegate', label: 'Urgent, not important', tone: 'bg-amber-50 border-amber-200' },
-  { title: 'Later', label: 'Not urgent, not important', tone: 'bg-gray-100 border-gray-300' },
+  { label: 'Urgent and important', tone: 'bg-red-50 border-red-200' },
+  { label: 'Important, not urgent', tone: 'bg-blue-50 border-blue-200' },
+  { label: 'Urgent, not important', tone: 'bg-amber-50 border-amber-200' },
+  { label: 'Not urgent, not important', tone: 'bg-gray-100 border-gray-300' },
 ]
 
 type OldList = { name: string; items: { text: string; done: boolean }[] }
@@ -66,10 +66,9 @@ export default function NoteMatrix() {
         <AxisLabel>Urgent</AxisLabel>
         <AxisLabel>Not urgent</AxisLabel>
         {QUADRANTS.map((q, index) => (
-          <div key={q.title} className="contents">
+          <div key={q.label} className="contents">
             {index % 2 === 0 && <AxisLabel vertical>{index === 0 ? 'Important' : 'Not important'}</AxisLabel>}
             <section className={`flex min-h-0 min-w-0 flex-col rounded-lg border p-2 sm:p-3 ${q.tone}`}>
-              <h2 className="mb-1 text-sm font-semibold text-gray-800">{q.title}</h2>
               <textarea
                 value={notes[index]}
                 onChange={e => update(index, e.target.value)}
